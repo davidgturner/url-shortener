@@ -1,50 +1,96 @@
-# urlShorty
-A URL shortening microservice written in Go.
+# url-shortener
 
-# How to run the application
-- `go run main.go`
-You should see the message "Starting server on port 8080".
+A URL-shortening microservice written in Go, backed by PostgreSQL and deployed to Fly.io.
 
-Go to:
-This will serve the Swagger UI at http://localhost:8080/swagger/index.html. You can customize the path and configuration by modifying this line.
+## API
 
-# Test request payload
-- 
-- 
-`
-    {
-        "target_url": "https://www.google.com"
-    }
-`
-The response should be like:
-`
-{
-    "short_url": "http://localhost:8080/aBcDeFg"
-}
-`
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/v1/shorten` | Body `{"target_url":"https://..."}` → `{"code","short_url","target_url"}` |
+| `GET` | `/{code}` | 302 redirect to the target, or 404 |
+| `GET` | `/healthz` | Liveness |
+| `GET` | `/readyz` | Readiness (checks the database) |
+| `GET` | `/swagger/index.html` | OpenAPI UI |
 
-Test the shortened URL by visiting http://localhost:8080/aBcDeFg in your browser. You should be redirected to the original URL.
+Notes:
+- Target URLs must be `http`/`https` with a host, no embedded credentials, and at most 2048 characters.
+- Shortening the same URL twice returns the same code.
+- Errors come back as `{"error": "..."}` with status 400, 404, 413 or 500.
 
-Setting up Linode and GitHub Actions
-Create a new Linode API key by going to your account settings and clicking on "API Tokens". Generate a new token with read/write permissions.
+```sh
+curl -s -XPOST localhost:8080/api/v1/shorten \
+  -H 'Content-Type: application/json' \
+  -d '{"target_url":"https://go.dev/doc/"}'
+# {"code":"aB3dE9x","short_url":"http://localhost:8080/aB3dE9x","target_url":"https://go.dev/doc/"}
 
-Create a new Linode instance by going to the Linode dashboard and clicking on "Create an Instance". Choose a plan and data center region that suits your needs.
+curl -i localhost:8080/aB3dE9x   # HTTP/1.1 302 Found, Location: https://go.dev/doc/
+```
 
-SSH into your Linode instance:
+## Run locally
 
-ssh root@<your-linode-ip-address>
+Requirements: Go 1.26+ and Docker.
 
-Install MongoDB on Linode
+```sh
+cp .env.example .env
+docker compose up --build        # Postgres + app on http://localhost:8080
+```
 
-sudo apt update
-sudo apt install mongodb
+Or run only the database in Docker and the app with Go:
 
+```sh
+docker compose up -d db
+set -a; . ./.env; set +a         # load env vars (bash)
+go run ./cmd/server
+```
 
-Enable and start MongoDB
-sudo systemctl enable mongodb
-sudo systemctl start mongodb
+Migrations are embedded and run on startup. Run them by hand with `go run ./cmd/server migrate`.
 
-Add a new GitHub Actions workflow by creating a file .github/workflows/deploy.yml with the following contents:
+## Configuration
 
-# If missing swag, follow this command:
-- go install github.com/swaggo/swag/cmd/swag@latest
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `DATABASE_URL` | yes | – | Postgres connection string |
+| `BASE_URL` | no | `http://localhost:$PORT` | Public origin used in `short_url` |
+| `PORT` | no | `8080` | Listen port |
+| `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn`, `error` |
+| `REDIRECT_STATUS` | no | `302` | `302` or `301` |
+| `MIGRATE_ON_START` | no | `true` | Run migrations at startup |
+
+## Tests and lint
+
+```sh
+make test     # go test -race -cover ./...
+make lint     # golangci-lint
+```
+
+Postgres integration tests run only when `TEST_DATABASE_URL` points at a throwaway database (they truncate the `urls` table):
+
+```sh
+docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=test postgres:16-alpine
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:55432/test?sslmode=disable make test
+```
+
+After changing handler annotations, regenerate the Swagger docs with `make docs`.
+
+## Deploy (Fly.io)
+
+CI (`.github/workflows/ci.yml`) runs lint, tests against Postgres and a Docker build on every PR. Pushes to `main` also deploy to Fly.io.
+
+One-time setup:
+
+```sh
+fly auth login
+fly apps create url-shortener-dgt               # or your own name; update fly.toml `app` and BASE_URL
+fly mpg create                                  # Fly Managed Postgres (or use Neon etc.)
+fly secrets set DATABASE_URL='postgres://...'   # connection string from the step above
+fly tokens create deploy                        # add as the FLY_API_TOKEN GitHub repo secret
+```
+
+After that, every merge to `main` deploys automatically:
+- The `release_command` runs migrations before the new version takes traffic.
+- The app is served at `https://<app>.fly.dev`.
+- If `FLY_API_TOKEN` isn't set, the deploy job is skipped with a warning.
+
+## Project layout
+
+See [AGENTS.md](AGENTS.md).
