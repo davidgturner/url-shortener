@@ -1,0 +1,8 @@
+.git
+.github
+.env
+*.md
+plans
+coverage.out
+/server
+/url-shortener
