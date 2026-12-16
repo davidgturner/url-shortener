@@ -1,4 +1,118 @@
+basePath: /
+definitions:
+  httpapi.ErrorResponse:
+    properties:
+      error:
+        example: 'invalid url: target_url must use http or https'
+        type: string
+    type: object
+  httpapi.ShortenRequest:
+    properties:
+      target_url:
+        example: https://go.dev/doc/
+        type: string
+    type: object
+  httpapi.ShortenResponse:
+    properties:
+      code:
+        example: aB3dE9x
+        type: string
+      short_url:
+        example: https://example.fly.dev/aB3dE9x
+        type: string
+      target_url:
+        example: https://go.dev/doc/
+        type: string
+    type: object
 info:
   contact: {}
-paths: {}
+  description: Shortens URLs and redirects short codes to their targets.
+  title: URL Shortener API
+  version: "1.0"
+paths:
+  /{code}:
+    get:
+      parameters:
+      - description: Short code
+        in: path
+        name: code
+        required: true
+        type: string
+      responses:
+        "302":
+          description: Redirect to target URL (Location header)
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpapi.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpapi.ErrorResponse'
+      summary: Follow a short URL
+      tags:
+      - urls
+  /api/v1/shorten:
+    post:
+      consumes:
+      - application/json
+      description: Returns a short code for target_url. Shortening the same URL again
+        returns the same code.
+      parameters:
+      - description: URL to shorten
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/httpapi.ShortenRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.ShortenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpapi.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/httpapi.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpapi.ErrorResponse'
+      summary: Shorten a URL
+      tags:
+      - urls
+  /healthz:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Liveness probe
+      tags:
+      - health
+  /readyz:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/httpapi.ErrorResponse'
+      summary: Readiness probe (checks the database)
+      tags:
+      - health
 swagger: "2.0"
